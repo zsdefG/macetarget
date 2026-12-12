@@ -1,0 +1,31 @@
+package dev.macetarget;
+
+import dev.macekill.api.MaceApi;
+import net.fabricmc.api.ClientModInitializer;
+
+/** Registers the Target module as a MaceKill add-on: tab, provider and HUD. */
+public final class MaceTargetClient implements ClientModInitializer {
+
+    private static TargetModule module;
+
+    @Override
+    public void onInitializeClient() {
+        TargetSettings settings = new TargetSettings();
+        module = new TargetModule(settings);
+        MaceApi.registerTab(new TargetTab(settings));
+        MaceApi.registerTargetProvider(module);
+        TargetHud hud = new TargetHud(module);
+        MaceApi.hud().register2D(hud::render2D);
+        String version = net.fabricmc.loader.api.FabricLoader.getInstance()
+                .getModContainer("macetarget")
+                .map(container -> container.getMetadata().getVersion().getFriendlyString())
+                .orElse("dev");
+        MaceApi.registerAddon("Target", version);
+        System.out.println("[MaceTarget] Target module registered as MaceKill add-on " + version);
+    }
+
+    /** The module instance other add-ons may query. */
+    public static TargetModule module() {
+        return module;
+    }
+}

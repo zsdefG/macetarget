@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "macetarget",
+  "version": "${version}",
+  "name": "MaceTarget (MaceKill Addon)",
+  "icon": "assets/macetarget/icon.png",
+  "description": "Add-on for MaceKill (not a standalone mod): the independent Target module - filters, priority, sticky lock, target HUD and box - registered as MaceKill's target provider.",
+  "authors": ["zsdefG"],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["dev.macetarget.MaceTargetClient"]
+  },
+  "custom": {
+    "macekill:role": "addon",
+    "macekill:host": "macekill"
+  },
+  "depends": {
+    "fabricloader": ">=0.16",
+    "minecraft": "~1.21",
+    "macekill": ">=2.0.13"
+  }
+}
