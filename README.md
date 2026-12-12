@@ -19,6 +19,10 @@ It registers itself through `MaceApi.registerTargetProvider(...)`, so [MaceAura]
 
 The HUD hides itself when the target dies or moves more than 64 blocks away.
 
+## Legacy builds
+
+Older versions (including the pre-add-on 1.9.x / 1.14.x builds) are archived in [zsdefG/macekill-legacy](https://github.com/zsdefG/macekill-legacy).
+
 ## License
 
 MIT.
