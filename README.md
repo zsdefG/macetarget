@@ -1,5 +1,7 @@
 # MaceTarget
 
+> 中文文档 / Chinese: [README.zh-CN.md](README.zh-CN.md)
+
 **MaceKill add-on** (not a standalone mod). Owns target selection for every consumer: filters, priority, sticky lock, switch delay, plus a TargetHUD panel and a 2D target box.
 
 It registers itself through `MaceApi.registerTargetProvider(...)`, so [MaceAura](https://github.com/zsdefG/maceaura)'s melee, teleport strike and charge lock all use the same target.
