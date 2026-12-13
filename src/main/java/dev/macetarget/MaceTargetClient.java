@@ -10,8 +10,12 @@ public final class MaceTargetClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
-        TargetSettings settings = new TargetSettings();
-        module = new TargetModule(settings);
+        EntitySelection entities = EntitySelection.load();
+        TargetSettings settings = new TargetSettings(entities, () -> {
+            var minecraft = net.minecraft.client.Minecraft.getInstance();
+            minecraft.setScreen(new EntityPickerScreen(entities, minecraft.screen));
+        });
+        module = new TargetModule(settings, entities);
         MaceApi.registerTab(new TargetTab(settings));
         MaceApi.registerTargetProvider(module);
         TargetHud hud = new TargetHud(module);

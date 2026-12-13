@@ -17,11 +17,13 @@ import java.util.Set;
 final class TargetModule implements TargetProvider {
 
     private final TargetSettings settings;
+    private final EntitySelection entities;
     private final Targeting meleePicker = new Targeting();
     private final Targeting tpPicker = new Targeting();
 
-    TargetModule(TargetSettings settings) {
+    TargetModule(TargetSettings settings, EntitySelection entities) {
         this.settings = settings;
+        this.entities = entities;
     }
 
     TargetSettings settings() {
@@ -71,17 +73,20 @@ final class TargetModule implements TargetProvider {
         out.removeIf(entity -> !allowed(entity));
     }
 
+    /**
+     * Category gate. "任意实体" bypasses every category check (players still honour the team
+     * filter), which is what lets the module lock onto armor stands, villagers, golems and any
+     * other living entity the way Meteor's entity list does.
+     */
+    /**
+     * The only category gate: the picker's per-type selection. Players additionally honour the
+     * team filter; every other filter (named / tamed / invisible / sight) lives in Targeting.
+     */
     private boolean allowed(Entity entity) {
-        if (entity instanceof Player player) {
-            return settings.players && (!settings.ignoreTeam || !sameTeam(player));
+        if (!entities.contains(entity.getType())) {
+            return false;
         }
-        if (entity instanceof Enemy) {
-            return settings.hostiles;
-        }
-        if (entity instanceof Animal) {
-            return settings.passives;
-        }
-        return settings.passives && entity instanceof Mob;
+        return !(entity instanceof Player player) || (!settings.ignoreTeam || !sameTeam(player));
     }
 
     private static boolean sameTeam(Player other) {

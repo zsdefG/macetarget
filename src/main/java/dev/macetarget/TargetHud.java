@@ -29,7 +29,7 @@ final class TargetHud {
         }
         TargetSettings settings = module.settings();
         if (settings.showBox) {
-            drawBox(graphics, target, 0xFF7CD8FF);
+            drawBox(graphics, target, 0xFF7CD8FF, tickDelta);
         }
         String name = settings.showName ? target.getName().getString() : "";
         float health = Math.max(0.0F, target.getHealth());
@@ -73,8 +73,15 @@ final class TargetHud {
         return (r << 16) | (g << 8) | b;
     }
 
-    private void drawBox(GuiGraphics graphics, LivingEntity target, int color) {
-        var box = target.getBoundingBox().inflate(0.05);
+    /**
+     * Box with near-plane clipping. The plain per-corner projection drops every edge whose endpoint
+     * is behind the camera, which is exactly what makes a tall entity such as the Warden show a
+     * broken L-shaped box when you stand close to it.
+     */
+    private void drawBox(GuiGraphics graphics, LivingEntity target, int color, float tickDelta) {
+        var box = target.getBoundingBox();
+        Vec3 interpolated = target.getPosition(tickDelta).subtract(target.position());
+        box = box.move(interpolated).inflate(0.05);
         Vec3[] corners = {
                 new Vec3(box.minX, box.minY, box.minZ), new Vec3(box.maxX, box.minY, box.minZ),
                 new Vec3(box.maxX, box.minY, box.maxZ), new Vec3(box.minX, box.minY, box.maxZ),
@@ -83,13 +90,62 @@ final class TargetHud {
         int[][] edges = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6}, {6, 7}, {7, 4},
                 {0, 4}, {1, 5}, {2, 6}, {3, 7}};
         for (int[] edge : edges) {
-            HudService.ScreenPos first = MaceApi.hud().worldToScreen(corners[edge[0]]);
-            HudService.ScreenPos second = MaceApi.hud().worldToScreen(corners[edge[1]]);
-            if (first == null || second == null) {
-                continue;
-            }
-            segment(graphics, first.x(), first.y(), second.x(), second.y(), color);
+            drawClippedEdge(graphics, corners[edge[0]], corners[edge[1]], color);
         }
+    }
+
+    /** Projects one edge, trimming it at the near plane instead of dropping it. */
+    private void drawClippedEdge(GuiGraphics graphics, Vec3 from, Vec3 to, int color) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.player == null) {
+            return;
+        }
+        var camera = minecraft.gameRenderer.getMainCamera();
+        Vec3 eye = camera.getPosition();
+        org.joml.Quaternionf inverse = new org.joml.Quaternionf(camera.rotation()).conjugate();
+        org.joml.Vector3f a = cameraSpace(from, eye, inverse);
+        org.joml.Vector3f b = cameraSpace(to, eye, inverse);
+        boolean frontA = a.z < -0.03F;
+        boolean frontB = b.z < -0.03F;
+        if (!frontA && !frontB) {
+            return;
+        }
+        if (frontA != frontB) {
+            float t = (-0.03F - a.z) / (b.z - a.z);
+            org.joml.Vector3f cut = new org.joml.Vector3f(
+                    a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, -0.03F);
+            if (frontA) {
+                b = cut;
+            } else {
+                a = cut;
+            }
+        }
+        float[] first = project(a, minecraft);
+        float[] second = project(b, minecraft);
+        if (first == null || second == null) {
+            return;
+        }
+        segment(graphics, first[0], first[1], second[0], second[1], color);
+    }
+
+    private static org.joml.Vector3f cameraSpace(Vec3 world, Vec3 eye, org.joml.Quaternionf inverse) {
+        org.joml.Vector3f delta = new org.joml.Vector3f(
+                (float) (world.x - eye.x), (float) (world.y - eye.y), (float) (world.z - eye.z));
+        return delta.rotate(inverse);
+    }
+
+    private static float[] project(org.joml.Vector3f cameraSpace, Minecraft minecraft) {
+        if (cameraSpace.z >= -0.03F) {
+            return null;
+        }
+        int width = minecraft.getWindow().getGuiScaledWidth();
+        int height = minecraft.getWindow().getGuiScaledHeight();
+        double tanHalf = Math.tan(Math.toRadians(minecraft.options.fov().get()) / 2.0);
+        double verticalScale = (height / 2.0) / tanHalf;
+        double aspect = (double) width / (double) height;
+        float x = (float) (width / 2.0 + (cameraSpace.x / -cameraSpace.z) * verticalScale / aspect);
+        float y = (float) (height / 2.0 - (cameraSpace.y / -cameraSpace.z) * verticalScale);
+        return new float[]{x, y};
     }
 
     private static void segment(GuiGraphics graphics, float x1, float y1, float x2, float y2, int color) {

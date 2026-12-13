@@ -24,9 +24,9 @@ final class TargetSettings {
     boolean sticky = true;
     int switchDelay = 10;
 
-    boolean players = true;
-    boolean hostiles = true;
-    boolean passives = false;
+    /** Meteor-style per-entity-type selection, owned outside the NightX setting store. */
+    private final EntitySelection entities;
+    private final Runnable openEntityPicker;
     boolean ignoreTamed = true;
     boolean ignoreNamed = false;
     boolean ignoreInvisible = false;
@@ -38,7 +38,9 @@ final class TargetSettings {
     boolean showHealth = true;
     boolean showName = true;
 
-    TargetSettings() {
+    TargetSettings(EntitySelection entities, Runnable openEntityPicker) {
+        this.entities = entities;
+        this.openEntityPicker = openEntityPicker;
         general.add(Setting.bool("enabled", "启用 Target 模块", () -> enabled, v -> enabled = v))
                 .add(Setting.decimal("range", "索敌距离", 1.0, 64.0, 0.5, () -> range, v -> range = v))
                 .add(Setting.decimal("fov", "视野角度", 30.0, 360.0, 5.0, () -> fov, v -> fov = v))
@@ -48,9 +50,7 @@ final class TargetSettings {
                 .add(Setting.bool("require-sight", "需要视线", () -> requireSight, v -> requireSight = v))
                 .add(Setting.decimal("walls-range", "隔墙距离", 1.0, 6.0, 0.1, () -> wallsRange, v -> wallsRange = v));
 
-        filter.add(Setting.bool("players", "玩家", () -> players, v -> players = v))
-                .add(Setting.bool("hostiles", "敌对生物", () -> hostiles, v -> hostiles = v))
-                .add(Setting.bool("passives", "被动生物", () -> passives, v -> passives = v))
+        filter.add(Setting.action("entities", "选择实体", () -> entities.count() + " 种", openEntityPicker))
                 .add(Setting.bool("ignore-tamed", "忽略已驯服", () -> ignoreTamed, v -> ignoreTamed = v))
                 .add(Setting.bool("ignore-named", "忽略命名生物", () -> ignoreNamed, v -> ignoreNamed = v))
                 .add(Setting.bool("ignore-invisible", "忽略隐身", () -> ignoreInvisible, v -> ignoreInvisible = v))
