@@ -5,6 +5,7 @@ import dev.macekill.api.MaceApi;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.Locale;
@@ -12,7 +13,29 @@ import java.util.Locale;
 /** Target HUD and box, drawn through the host's HUD service. */
 final class TargetHud {
 
+    /**
+     * Depth an edge is trimmed to when one endpoint is behind the camera. The client's near plane
+     * sits at 0.05, so 0.1 keeps the trimmed point comfortably inside the frustum (a point on the
+     * plane itself would fail the clip-space near test).
+     */
+    private static final float CLIP_Z = -0.1F;
+    private static final int[][] BOX_EDGES = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6},
+            {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+
     private final TargetModule module;
+
+    // Reusable per-frame scratch: the HUD runs every frame, so projecting a corner must not allocate.
+    private final float[] cameraA = new float[3];
+    private final float[] cameraB = new float[3];
+    private final float[] screenA = new float[2];
+    private final float[] screenB = new float[2];
+    private final double[] cornerX = new double[8];
+    private final double[] cornerY = new double[8];
+    private final double[] cornerZ = new double[8];
+
+    // Distance label, rebuilt only when the displayed tenths change.
+    private int distanceTenths = Integer.MIN_VALUE;
+    private String distanceLabel = "";
 
     TargetHud(TargetModule module) {
         this.module = module;
@@ -20,7 +43,8 @@ final class TargetHud {
 
     void render2D(GuiGraphics graphics, float tickDelta) {
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.player == null || minecraft.level == null) {
+        HudService.Projector projector = MaceApi.hud().projector();
+        if (minecraft.player == null || minecraft.level == null || projector == null) {
             return;
         }
         LivingEntity target = module.current();
@@ -29,18 +53,26 @@ final class TargetHud {
         }
         TargetSettings settings = module.settings();
         if (settings.showBox) {
-            drawBox(graphics, target, 0xFF7CD8FF, tickDelta);
+            drawBox(graphics, projector, target, 0xFF7CD8FF, tickDelta);
         }
         String name = settings.showName ? target.getName().getString() : "";
         float health = Math.max(0.0F, target.getHealth());
         float maxHealth = Math.max(1.0F, target.getMaxHealth());
-        String dist = String.format(Locale.ROOT, "%.1fm", target.distanceTo(minecraft.player));
+        double distance = target.distanceTo(minecraft.player);
+        int tenths = (int) Math.round(distance * 10.0);
+        if (tenths != distanceTenths) {
+            distanceTenths = tenths;
+            distanceLabel = String.format(Locale.ROOT, "%.1fm", tenths / 10.0);
+        }
+        String dist = distanceLabel;
         double scale = settings.hudScale;
         int textWidth = Math.max(minecraft.font.width(name), minecraft.font.width(dist));
         int panelWidth = (int) (Math.max(96, textWidth + 26) * scale);
         int panelHeight = (int) ((settings.showHealth ? 30 : 18) * scale);
-        int x = (graphics.guiWidth() - panelWidth) / 2;
-        int y = Math.max(4, (int) (14 * scale) + settings.hudOffsetY);
+        int x = (graphics.guiWidth() - panelWidth) / 2 + settings.hudOffsetX;
+        x = Math.max(4, Math.min(graphics.guiWidth() - panelWidth - 4, x));
+        int y = Math.max(4, Math.min(graphics.guiHeight() - panelHeight - 4,
+                (int) (14 * scale) + settings.hudOffsetY));
         int pad = (int) (6 * scale);
 
         graphics.fill(x, y, x + panelWidth, y + panelHeight, 0x99101014);
@@ -77,83 +109,63 @@ final class TargetHud {
      * Box with near-plane clipping. The plain per-corner projection drops every edge whose endpoint
      * is behind the camera, which is exactly what makes a tall entity such as the Warden show a
      * broken L-shaped box when you stand close to it.
+     *
+     * <p>Each edge is one rotated quad ({@link HudService#line}) instead of a per-pixel fill loop;
+     * together with the Aura charge HUD those loops were the frame-rate spike while charging. The
+     * clipped endpoint used to be placed exactly on the -0.03 cutoff, where the projection's own
+     * {@code >= -0.03} test rejected it again and the edge vanished anyway; it is now trimmed at
+     * {@link #CLIP_Z}, a little further in front.</p>
      */
-    private void drawBox(GuiGraphics graphics, LivingEntity target, int color, float tickDelta) {
-        var box = target.getBoundingBox();
+    private void drawBox(GuiGraphics graphics, HudService.Projector projector, LivingEntity target,
+                         int color, float tickDelta) {
+        AABB box = target.getBoundingBox();
         Vec3 interpolated = target.getPosition(tickDelta).subtract(target.position());
         box = box.move(interpolated).inflate(0.05);
-        Vec3[] corners = {
-                new Vec3(box.minX, box.minY, box.minZ), new Vec3(box.maxX, box.minY, box.minZ),
-                new Vec3(box.maxX, box.minY, box.maxZ), new Vec3(box.minX, box.minY, box.maxZ),
-                new Vec3(box.minX, box.maxY, box.minZ), new Vec3(box.maxX, box.maxY, box.minZ),
-                new Vec3(box.maxX, box.maxY, box.maxZ), new Vec3(box.minX, box.maxY, box.maxZ)};
-        int[][] edges = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6}, {6, 7}, {7, 4},
-                {0, 4}, {1, 5}, {2, 6}, {3, 7}};
-        for (int[] edge : edges) {
-            drawClippedEdge(graphics, corners[edge[0]], corners[edge[1]], color);
+        double x0 = box.minX, x1 = box.maxX;
+        double y0 = box.minY, y1 = box.maxY;
+        double z0 = box.minZ, z1 = box.maxZ;
+        cornerX[0] = x0; cornerY[0] = y0; cornerZ[0] = z0;
+        cornerX[1] = x1; cornerY[1] = y0; cornerZ[1] = z0;
+        cornerX[2] = x1; cornerY[2] = y0; cornerZ[2] = z1;
+        cornerX[3] = x0; cornerY[3] = y0; cornerZ[3] = z1;
+        cornerX[4] = x0; cornerY[4] = y1; cornerZ[4] = z0;
+        cornerX[5] = x1; cornerY[5] = y1; cornerZ[5] = z0;
+        cornerX[6] = x1; cornerY[6] = y1; cornerZ[6] = z1;
+        cornerX[7] = x0; cornerY[7] = y1; cornerZ[7] = z1;
+        for (int[] edge : BOX_EDGES) {
+            drawClippedEdge(graphics, projector, edge[0], edge[1], color);
         }
     }
 
     /** Projects one edge, trimming it at the near plane instead of dropping it. */
-    private void drawClippedEdge(GuiGraphics graphics, Vec3 from, Vec3 to, int color) {
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.player == null) {
-            return;
-        }
-        var camera = minecraft.gameRenderer.getMainCamera();
-        Vec3 eye = camera.getPosition();
-        org.joml.Quaternionf inverse = new org.joml.Quaternionf(camera.rotation()).conjugate();
-        org.joml.Vector3f a = cameraSpace(from, eye, inverse);
-        org.joml.Vector3f b = cameraSpace(to, eye, inverse);
-        boolean frontA = a.z < -0.03F;
-        boolean frontB = b.z < -0.03F;
+    private void drawClippedEdge(GuiGraphics graphics, HudService.Projector projector,
+                                 int from, int to, int color) {
+        projector.cameraSpace(cornerX[from], cornerY[from], cornerZ[from], cameraA);
+        projector.cameraSpace(cornerX[to], cornerY[to], cornerZ[to], cameraB);
+        float ax = cameraA[0], ay = cameraA[1], az = cameraA[2];
+        float bx = cameraB[0], by = cameraB[1], bz = cameraB[2];
+        boolean frontA = az < CLIP_Z;
+        boolean frontB = bz < CLIP_Z;
         if (!frontA && !frontB) {
             return;
         }
         if (frontA != frontB) {
-            float t = (-0.03F - a.z) / (b.z - a.z);
-            org.joml.Vector3f cut = new org.joml.Vector3f(
-                    a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, -0.03F);
+            float t = (CLIP_Z - az) / (bz - az);
+            float cx = ax + (bx - ax) * t;
+            float cy = ay + (by - ay) * t;
             if (frontA) {
-                b = cut;
+                bx = cx;
+                by = cy;
+                bz = CLIP_Z;
             } else {
-                a = cut;
+                ax = cx;
+                ay = cy;
+                az = CLIP_Z;
             }
         }
-        float[] first = project(a, minecraft);
-        float[] second = project(b, minecraft);
-        if (first == null || second == null) {
+        if (!projector.screen(ax, ay, az, screenA) || !projector.screen(bx, by, bz, screenB)) {
             return;
         }
-        segment(graphics, first[0], first[1], second[0], second[1], color);
-    }
-
-    private static org.joml.Vector3f cameraSpace(Vec3 world, Vec3 eye, org.joml.Quaternionf inverse) {
-        org.joml.Vector3f delta = new org.joml.Vector3f(
-                (float) (world.x - eye.x), (float) (world.y - eye.y), (float) (world.z - eye.z));
-        return delta.rotate(inverse);
-    }
-
-    private static float[] project(org.joml.Vector3f cameraSpace, Minecraft minecraft) {
-        if (cameraSpace.z >= -0.03F) {
-            return null;
-        }
-        int width = minecraft.getWindow().getGuiScaledWidth();
-        int height = minecraft.getWindow().getGuiScaledHeight();
-        double tanHalf = Math.tan(Math.toRadians(minecraft.options.fov().get()) / 2.0);
-        double verticalScale = (height / 2.0) / tanHalf;
-        double aspect = (double) width / (double) height;
-        float x = (float) (width / 2.0 + (cameraSpace.x / -cameraSpace.z) * verticalScale / aspect);
-        float y = (float) (height / 2.0 - (cameraSpace.y / -cameraSpace.z) * verticalScale);
-        return new float[]{x, y};
-    }
-
-    private static void segment(GuiGraphics graphics, float x1, float y1, float x2, float y2, int color) {
-        int steps = Math.max(1, (int) Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1)));
-        for (int i = 0; i <= steps; i++) {
-            float t = i / (float) steps;
-            graphics.fill((int) (x1 + (x2 - x1) * t), (int) (y1 + (y2 - y1) * t),
-                    (int) (x1 + (x2 - x1) * t) + 1, (int) (y1 + (y2 - y1) * t) + 1, color);
-        }
+        HudService.line(graphics, screenA[0], screenA[1], screenB[0], screenB[1], color);
     }
 }

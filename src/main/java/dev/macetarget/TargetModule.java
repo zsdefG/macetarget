@@ -1,6 +1,7 @@
 package dev.macetarget;
 
 import dev.macekill.api.TargetProvider;
+import dev.macekill.api.Targeting;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;

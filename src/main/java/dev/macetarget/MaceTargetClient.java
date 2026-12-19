@@ -15,8 +15,15 @@ public final class MaceTargetClient implements ClientModInitializer {
             var minecraft = net.minecraft.client.Minecraft.getInstance();
             minecraft.setScreen(new EntityPickerScreen(entities, minecraft.screen));
         });
+        settings.onEditHud(() -> {
+            var minecraft = net.minecraft.client.Minecraft.getInstance();
+            minecraft.setScreen(new TargetHudEditorScreen(settings));
+        });
         module = new TargetModule(settings, entities);
-        MaceApi.registerTab(new TargetTab(settings));
+        TargetTab tab = new TargetTab(settings);
+        MaceApi.registerTab(tab);
+        MaceApi.registerConfigModule(new TargetConfigModule(tab, entities));
+        TargetCommands.register();
         MaceApi.registerTargetProvider(module);
         TargetHud hud = new TargetHud(module);
         MaceApi.hud().register2D(hud::render2D);

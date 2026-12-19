@@ -3,6 +3,7 @@ package dev.macetarget;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.reflect.TypeToken;
+import dev.macekill.api.ConfigIo;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -10,11 +11,11 @@ import net.minecraft.world.entity.EntityType;
 
 import java.io.IOException;
 import java.io.Reader;
-import java.io.Writer;
 import java.lang.reflect.Type;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -36,22 +37,27 @@ final class EntitySelection {
 
     static EntitySelection load() {
         EntitySelection selection = new EntitySelection();
-        if (Files.isRegularFile(FILE)) {
-            try (Reader reader = Files.newBufferedReader(FILE)) {
-                List<String> ids = GSON.fromJson(reader, TYPE);
-                if (ids != null) {
-                    for (String id : ids) {
-                        ResourceLocation key = ResourceLocation.tryParse(id);
-                        if (key != null) {
-                            selection.selected.add(key);
-                        }
-                    }
-                }
-            } catch (IOException | RuntimeException ignored) {
-                // A broken file must not take the module down; fall back to defaults.
-            }
+        if (!Files.isRegularFile(FILE)) {
+            // First run: every entity type is eligible.
+            selection.selectAll();
+            return selection;
         }
-        if (selection.selected.isEmpty()) {
+        boolean parsed = false;
+        try (Reader reader = Files.newBufferedReader(FILE)) {
+            List<String> ids = GSON.fromJson(reader, TYPE);
+            if (ids != null) {
+                parsed = true;
+                addParsed(ids, selection.selected);
+            }
+        } catch (IOException | RuntimeException exception) {
+            // A broken file must not take the module down; fall back to defaults below.
+            System.err.println("[MaceTarget] failed to read " + FILE + ", using all entity types: "
+                    + exception);
+        }
+        if (!parsed) {
+            // Missing/invalid JSON is the only case that means "use defaults". A valid empty list
+            // is a deliberate "nothing selected" saved by clear() and must stay empty across
+            // restarts - refilling it here made clearing the entity picker undo itself.
             selection.selectAll();
         }
         return selection;
@@ -97,16 +103,39 @@ final class EntitySelection {
         return types;
     }
 
+    /** Snapshot of the selected entity ids for a named module config export. */
+    List<String> exportIds() {
+        List<String> ids = new ArrayList<>();
+        for (ResourceLocation key : selected) {
+            ids.add(key.toString());
+        }
+        return ids;
+    }
+
+    /**
+     * Replaces the selection from a config file and persists it. Unparseable ids are skipped, but
+     * a deliberate empty list stays empty (the same semantics as load()).
+     */
+    void importIds(List<String> ids) {
+        selected.clear();
+        if (ids != null) {
+            addParsed(ids, selected);
+        }
+        save();
+    }
+
+    private static void addParsed(Collection<String> rawIds, Set<ResourceLocation> out) {
+        for (String id : rawIds) {
+            ResourceLocation key = ResourceLocation.tryParse(id);
+            if (key != null) {
+                out.add(key);
+            }
+        }
+    }
+
     void save() {
         try {
-            Files.createDirectories(FILE.getParent());
-            List<String> ids = new ArrayList<>();
-            for (ResourceLocation key : selected) {
-                ids.add(key.toString());
-            }
-            try (Writer writer = Files.newBufferedWriter(FILE)) {
-                GSON.toJson(ids, writer);
-            }
+            ConfigIo.writeString(FILE, GSON.toJson(exportIds()));
         } catch (IOException | RuntimeException ignored) {
             // Persistence is best effort; the in-memory selection still works this session.
         }

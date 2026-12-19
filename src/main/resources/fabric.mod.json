@@ -18,6 +18,6 @@
   "depends": {
     "fabricloader": ">=0.16",
     "minecraft": "~1.21",
-    "macekill": ">=2.0.13"
+    "macekill": ">=2.0.29"
   }
 }
